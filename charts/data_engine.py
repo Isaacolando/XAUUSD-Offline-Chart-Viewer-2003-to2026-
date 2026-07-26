@@ -119,6 +119,24 @@ def get_timeframe(tf: str) -> pd.DataFrame:
         return df
 
 
+def query_window_df(tf: str, before=None, after=None, limit: int = 1500):
+    """
+    Return the raw OHLCV DataFrame slice for a timeframe window — the exact
+    same window `query_candles` builds, but as a DataFrame rather than
+    JSON-ready dicts. Used to feed the PD-array detector so it always runs
+    on precisely the bars currently on screen (same before/after/limit as
+    the matching candle fetch), never the full history.
+    """
+    df = get_timeframe(tf)
+
+    if before is not None:
+        return df[df.index < before].iloc[-limit:]
+    elif after is not None:
+        return df[df.index >= after].iloc[:limit]
+    else:
+        return df.iloc[-limit:]
+
+
 def query_candles(tf: str, before=None, after=None, limit: int = 1500):
     """
     Return up to `limit` candles for a timeframe as a list of dicts, ordered
@@ -130,14 +148,7 @@ def query_candles(tf: str, before=None, after=None, limit: int = 1500):
       to a specific date).
     - If neither is given, returns the most recent `limit` rows.
     """
-    df = get_timeframe(tf)
-
-    if before is not None:
-        window = df[df.index < before].iloc[-limit:]
-    elif after is not None:
-        window = df[df.index >= after].iloc[:limit]
-    else:
-        window = df.iloc[-limit:]
+    window = query_window_df(tf, before=before, after=after, limit=limit)
 
     records = []
     for idx, row in window.iterrows():

@@ -28,6 +28,7 @@
   </div>
 
   <div class="controls-right">
+    <button id="pdToggle" class="icon-btn active" title="Toggle detected PD arrays / CE / MT">PD</button>
     <input type="date" id="jumpDate" class="jump-date" title="Jump to date">
     <button id="jumpBtn" class="icon-btn" title="Jump to date">Go</button>
     <button id="latestBtn" class="icon-btn" title="Jump to most recent data">Latest</button>
@@ -70,6 +71,7 @@
     </button>
   </div>
   <div id="chartContainer"></div>
+  <canvas id="pdCanvas"></canvas>
   <canvas id="drawCanvas"></canvas>
   <div id="statusBar" class="status-bar"></div>
 </main>

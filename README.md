@@ -90,6 +90,60 @@ once, save it as
 src=...>` tag in `charts/templates/charts/index.html` to
 `{% static 'charts/js/lightweight-charts.js' %}`.
 
+## PD array detection (order blocks, FVGs, liquidity, structure…)
+
+The **PD** button in the top bar toggles an automated detection overlay,
+built on a rules-based ICT-style detector (`charts/pd_engine/`):
+
+| Type | Meaning | Rendering |
+|---|---|---|
+| STH / STL | Swing high / low (fractal) | short tick + label |
+| ITH / ITL, LTH / LTL | Intermediate / long-term swings | short tick + label |
+| EQH / EQL | Equal highs / lows | dashed ray, extends right |
+| BSL / SSL | Buyside / sellside liquidity | dashed ray, extends right |
+| FVG (BISI / SIBI) | Fair value gap (bullish / bearish) | shaded box, extends right until mitigated |
+| OB | Order block | shaded box (blue=bullish, orange=bearish) |
+| BB | Breaker block (OB that got breached) | shaded violet box |
+| DISPLACEMENT | Large displacement candle | shaded box |
+| MSS / BOS | Market structure shift / break of structure | short tick + label |
+| PREMIUM / DISCOUNT | Zones either side of the active range's midpoint | faint shaded band |
+
+Two extra lines are derived (not part of the base detector — computed by
+`charts/pd_service.py`):
+
+- **CE (Consequent Encroachment)** — the 50% midpoint of every FVG /
+  imbalance, dashed white line.
+- **MT (Mean Threshold)** — the 50% midpoint of every other range-based
+  zone (order blocks, breaker blocks, displacement candles, equal-high/low
+  clusters), dashed gray line.
+
+Every detected item keeps a short colored label so you can tell types
+apart at a glance; hover/zoom as normal, the overlay tracks the chart.
+
+**Extending zones/levels stop where price actually returns to them.**
+An FVG, order block, breaker, displacement box, equal-high/low cluster,
+liquidity level, CE, or MT line only keeps drawing into "the future" (the
+right edge of the loaded window) while price hasn't navigated back to it
+yet. The moment a later candle trades through that range/level, the
+drawing stops right there — it doesn't keep extending across bars that
+already reacted to it. Only genuinely untouched (still-unnavigated) zones
+keep extending toward the latest bar.
+
+**Detection runs on exactly the bars you have loaded** — the same
+before/after/limit window as the candles, fetched right alongside them —
+so it starts from the latest chunk, extends automatically as you scroll
+back (or forward), and re-runs fresh whenever you switch timeframe or
+jump to a date. It never scans the full 23-year history at once, which is
+what keeps it fast; the tradeoff is that a structure sitting exactly on a
+chunk boundary can occasionally be missed until enough of its context
+loads in. Detected items are deduplicated by a content hash, so the same
+real FVG/OB/etc. re-detected across overlapping chunks doesn't double up.
+
+`charts/pd_engine/` contains only the detection logic (`models.py` +
+`detector.py`) — the reinforcement-learning / training pipeline from the
+source project was intentionally left out, since it belongs to a
+different project.
+
 ## Drawing tools
 
 A toolbar on the left edge of the chart gives you:

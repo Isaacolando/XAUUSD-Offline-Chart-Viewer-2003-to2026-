@@ -115,10 +115,177 @@
     priceTimeEl.textContent = d.toISOString().slice(0, 16).replace("T", "  ") + " UTC";
   }
 
+  // ---------------- PD array detection (server-side pd_engine) ----------------
+
+  const pdCanvas = document.getElementById("pdCanvas");
+  const pctx = pdCanvas.getContext("2d");
+
+  let pdVisible = true;
+  let pdArraysMap = new Map();  // id -> detected PD array
+  let ceMap = new Map();        // id -> Consequent Encroachment line
+  let mtMap = new Map();        // id -> Mean Threshold line
+
+  function clearPd() {
+    pdArraysMap = new Map();
+    ceMap = new Map();
+    mtMap = new Map();
+  }
+
+  function mergePd(result) {
+    (result.arrays || []).forEach((a) => pdArraysMap.set(a.id, a));
+    (result.ce || []).forEach((c) => ceMap.set(c.id, c));
+    (result.mt || []).forEach((m) => mtMap.set(m.id, m));
+  }
+
+  async function fetchPdArrays(params) {
+    const qs = new URLSearchParams({ tf: currentTf, limit: PAGE_SIZE, ...params });
+    try {
+      const res = await fetch(`/api/pd_arrays?${qs.toString()}`);
+      if (!res.ok) return;
+      mergePd(await res.json());
+    } catch (e) {
+      /* PD detection is a display-only overlay — a failed fetch shouldn't
+         block candle loading, so we just skip this chunk's detections. */
+    }
+  }
+
+  document.getElementById("pdToggle").addEventListener("click", (e) => {
+    pdVisible = !pdVisible;
+    e.currentTarget.classList.toggle("active", pdVisible);
+  });
+
+  // -- per-type color / short-label styling --
+
+  function styleForPdArray(item) {
+    switch (item.type) {
+      case "FVG":
+        return item.tag === "SIBI"
+          ? { kind: "zone", fill: "rgba(224,87,91,0.16)", stroke: "#e0575b", label: "SIBI" }
+          : { kind: "zone", fill: "rgba(63,182,139,0.16)", stroke: "#3fb68b", label: "BISI" };
+      case "OB":
+        return item.direction === "bearish"
+          ? { kind: "zone", fill: "rgba(255,169,77,0.15)", stroke: "#ffa94d", label: "OB" }
+          : { kind: "zone", fill: "rgba(77,171,247,0.15)", stroke: "#4dabf7", label: "OB" };
+      case "BB":
+        return { kind: "zone", fill: "rgba(204,93,232,0.15)", stroke: "#cc5de8", label: "BB" };
+      case "DISPLACEMENT":
+        return { kind: "zone", fill: "rgba(151,117,250,0.10)", stroke: "#9775fa", label: "DISP" };
+      case "PREMIUM":
+        return { kind: "zone", fill: "rgba(224,87,91,0.05)", stroke: "rgba(224,87,91,0.5)", label: "PREM" };
+      case "DISCOUNT":
+        return { kind: "zone", fill: "rgba(63,182,139,0.05)", stroke: "rgba(63,182,139,0.5)", label: "DISC" };
+      case "STH": return { kind: "point", color: "#ff6b6b", label: "STH" };
+      case "STL": return { kind: "point", color: "#51cf66", label: "STL" };
+      case "ITH": return { kind: "point", color: "#e8590c", label: "ITH" };
+      case "ITL": return { kind: "point", color: "#2f9e44", label: "ITL" };
+      case "LTH": return { kind: "point", color: "#9c1c1c", label: "LTH" };
+      case "LTL": return { kind: "point", color: "#0b7a3d", label: "LTL" };
+      case "EQH": return { kind: "point", color: "#f59f00", label: "EQH", extendRight: true };
+      case "EQL": return { kind: "point", color: "#12b886", label: "EQL", extendRight: true };
+      case "BSL": return { kind: "point", color: "#ff8787", label: "BSL", extendRight: true };
+      case "SSL": return { kind: "point", color: "#63e6be", label: "SSL", extendRight: true };
+      case "MSS": return { kind: "point", color: "#ffd43b", label: "MSS" };
+      case "BOS": return { kind: "point", color: "#ced4da", label: "BOS" };
+      default: return { kind: "point", color: "#adb5bd", label: item.type };
+    }
+  }
+
+  function pdTimeX(t) { return t === null || t === undefined ? null : chart.timeScale().timeToCoordinate(t); }
+  function pdPriceY(p) { return p === null || p === undefined ? null : candleSeries.priceToCoordinate(p); }
+
+  function drawPdPoint(item, style) {
+    const x = pdTimeX(item.time);
+    const y = pdPriceY((item.high + item.low) / 2);
+    if (x === null || y === null) return;
+    pctx.strokeStyle = style.color;
+    pctx.fillStyle = style.color;
+    pctx.lineWidth = 1.3;
+    pctx.setLineDash(style.extendRight ? [4, 3] : []);
+    pctx.beginPath();
+    if (style.extendRight) {
+      const xEndRaw = item.cap_time ? pdTimeX(item.cap_time) : null;
+      const xEnd = xEndRaw === null ? container.clientWidth : xEndRaw;
+      pctx.moveTo(x, y);
+      pctx.lineTo(xEnd, y);
+    } else {
+      pctx.moveTo(Math.max(0, x - 10), y);
+      pctx.lineTo(x + 10, y);
+    }
+    pctx.stroke();
+    pctx.setLineDash([]);
+    pctx.font = "9.5px ui-monospace, monospace";
+    pctx.fillText(style.label, x + 12, y - 3);
+  }
+
+  function drawPdZone(item, style) {
+    const x1 = pdTimeX(item.time);
+    const y1 = pdPriceY(item.high);
+    const y2 = pdPriceY(item.low);
+    if (x1 === null || y1 === null || y2 === null) return;
+    const x2raw = item.cap_time ? pdTimeX(item.cap_time) : null;
+    const x2 = x2raw === null ? container.clientWidth : x2raw;
+    const top = Math.min(y1, y2), bottom = Math.max(y1, y2);
+    const w = Math.max(1, x2 - x1);
+    pctx.fillStyle = style.fill;
+    pctx.fillRect(x1, top, w, Math.max(1, bottom - top));
+    pctx.strokeStyle = style.stroke;
+    pctx.lineWidth = 1;
+    pctx.strokeRect(x1, top, w, Math.max(1, bottom - top));
+    pctx.font = "9.5px ui-monospace, monospace";
+    pctx.fillStyle = style.stroke;
+    pctx.fillText(style.label, x1 + 3, top + 11);
+  }
+
+  function drawCeMt(item, isCe) {
+    const x1 = pdTimeX(item.time);
+    const y = pdPriceY(item.price);
+    if (x1 === null || y === null) return;
+    const x2raw = item.cap_time ? pdTimeX(item.cap_time) : null;
+    const x2 = x2raw === null ? container.clientWidth : x2raw;
+    pctx.strokeStyle = isCe ? "#f8f9fa" : "#868e96";
+    pctx.lineWidth = 1;
+    pctx.setLineDash([3, 3]);
+    pctx.beginPath();
+    pctx.moveTo(x1, y);
+    pctx.lineTo(x2, y);
+    pctx.stroke();
+    pctx.setLineDash([]);
+    pctx.font = "9px ui-monospace, monospace";
+    pctx.fillStyle = isCe ? "#f8f9fa" : "#868e96";
+    pctx.fillText(item.label, x1 + 3, y - 2);
+  }
+
+  function resizePdCanvas() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    if (pdCanvas.width !== Math.round(w * dpr) || pdCanvas.height !== Math.round(h * dpr)) {
+      pdCanvas.width = Math.round(w * dpr);
+      pdCanvas.height = Math.round(h * dpr);
+      pdCanvas.style.width = w + "px";
+      pdCanvas.style.height = h + "px";
+    }
+    pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function redrawPdCanvas() {
+    resizePdCanvas();
+    pctx.clearRect(0, 0, container.clientWidth, container.clientHeight);
+    if (!pdVisible) return;
+    pdArraysMap.forEach((item) => {
+      const style = styleForPdArray(item);
+      if (style.kind === "zone") drawPdZone(item, style);
+      else drawPdPoint(item, style);
+    });
+    ceMap.forEach((item) => drawCeMt(item, true));
+    mtMap.forEach((item) => drawCeMt(item, false));
+  }
+
   async function loadInitial(tf) {
     setStatus("Loading…");
     noOlderData = false;
     noNewerData = true; // initial load is always the most recent chunk
+    clearPd();
     try {
       data = await fetchCandles({});
     } catch (e) {
@@ -130,6 +297,7 @@
     chart.timeScale().scrollToRealTime();
     updateReadout();
     setStatus(data.length ? `${data.length.toLocaleString()} bars loaded · ${tf}` : "No data for this timeframe");
+    if (data.length) fetchPdArrays({});
   }
 
   async function loadOlder() {
@@ -145,6 +313,7 @@
         candleSeries.setData(data);
         volumeSeries.setData(toVolumeBars(data));
         setStatus(`${data.length.toLocaleString()} bars loaded · ${currentTf}`);
+        fetchPdArrays({ before: oldest });
       }
     } catch (e) {
       setStatus(e.message);
@@ -167,6 +336,7 @@
         volumeSeries.setData(toVolumeBars(data));
         updateReadout();
         setStatus(`${data.length.toLocaleString()} bars loaded · ${currentTf}`);
+        fetchPdArrays({ after: newest + 1 });
       }
     } catch (e) {
       setStatus(e.message);
@@ -201,6 +371,7 @@
     setStatus("Jumping to " + val + "…");
     noOlderData = false;
     noNewerData = false;
+    clearPd();
     try {
       data = await fetchCandles({ after: ts });
       if (!data.length) {
@@ -212,6 +383,7 @@
       chart.timeScale().fitContent();
       updateReadout();
       setStatus(`${data.length.toLocaleString()} bars loaded · ${currentTf}`);
+      fetchPdArrays({ after: ts });
     } catch (e) {
       setStatus(e.message);
     }
@@ -677,6 +849,7 @@
 
   (function drawLoop() {
     redrawCanvas();
+    redrawPdCanvas();
     requestAnimationFrame(drawLoop);
   })();
 
